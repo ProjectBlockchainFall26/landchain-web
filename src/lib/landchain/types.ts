@@ -19,7 +19,13 @@ export type ParcelStatus = "pending" | "registered" | "transfer_pending" | "reje
 export type Interest = "Allodial" | "Customary freehold" | "Common-law freehold" | "Leasehold";
 
 /** On chain: type + SHA-256 fingerprint only. The file and its name live in the Lands Commission's vault. */
-export interface Doc { type: string; hash: string }
+export interface Doc {
+  type: string;
+  hash: string;
+  /** From the backend: the vault holds the file, and this viewer may open it. */
+  canOpen?: boolean | undefined;
+  fileAvailable?: boolean | undefined;
+}
 
 export interface Parcel {
   id: string;
@@ -39,6 +45,8 @@ export interface Parcel {
   registeredAt?: number | undefined;
   updatedAt: number;
   docs: Doc[];
+  /** The backend's privacy decision for the current viewer (spec 11): "private" = may see names, documents, fees. */
+  visibility?: "public" | "private" | undefined;
 }
 
 export type Decision = "waiting" | "approved" | "rejected" | "cancelled";

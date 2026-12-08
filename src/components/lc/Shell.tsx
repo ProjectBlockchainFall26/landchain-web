@@ -4,7 +4,7 @@ import {
   Activity, Bell, Check, ChevronDown, Map as MapIcon, Menu, PanelLeftClose, PanelLeftOpen, Plus, Search, ShieldCheck, User, X, LandPlot, Info,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useMe, useChain, switchAccount, signOut, connectWallet, reloadChain } from "@/lib/landchain/store";
+import { useMe, useChain, signInDemo, signOut, connectWallet, reloadChain } from "@/lib/landchain/store";
 import type { Account } from "@/lib/landchain/types";
 import { hasMetaMask } from "@/lib/landchain/chain/client";
 import { getParcel } from "@/lib/landchain/engine";
@@ -99,19 +99,19 @@ function Sidebar({ collapsed, onToggle, onNavigate }: { collapsed: boolean; onTo
   );
 }
 
-/** Chain mode: which chain, its latest block, and whether the contracts can be reached. */
+/** Which chain the backend follows, how far it has indexed, and whether the backend can be reached. */
 function ChainCard() {
-  const { state: s, status } = useChain();
+  const { status } = useChain();
   const dot = status.kind === "ok" ? "bg-ok" : status.kind === "error" ? "bg-bad" : "bg-muted-foreground";
   const name = status.name;
   return (
     <div className="m-3 rounded-xl border p-3 text-xs">
       <div className="flex items-center gap-1.5"><span className={cn("size-2 rounded-full", dot)} /><span className="font-medium">{name}</span>
-        {status.kind === "ok" && <span className="text-muted-foreground">· block {blockNo(s.block)}</span>}</div>
-      {status.kind === "ok" && <p className="mt-2 text-muted-foreground">Live LandChain contracts. Every action is a real transaction.</p>}
-      {status.kind === "loading" && <p className="mt-2 text-muted-foreground">Reading the contracts…</p>}
+        {status.kind === "ok" && <span className="text-muted-foreground">· block {blockNo(status.indexedBlock)}</span>}</div>
+      {status.kind === "ok" && <p className="mt-2 text-muted-foreground">Live LandChain contracts, read and written through the LandChain backend. Every action is a real transaction.</p>}
+      {status.kind === "loading" && <p className="mt-2 text-muted-foreground">Connecting to the LandChain backend…</p>}
       {status.kind === "error" && <p className="mt-2 text-bad">{status.error}</p>}
-      <button onClick={() => void reloadChain()} className="mt-3 font-medium text-primary hover:underline">Reload from chain</button>
+      <button onClick={() => void reloadChain()} className="mt-3 font-medium text-primary hover:underline">Reload</button>
     </div>
   );
 }
@@ -124,13 +124,16 @@ export function roleLine(a: { kind: string; roles: string[]; id: string }) {
 }
 
 function AccountSwitcher() {
-  const { s, me } = useMe();
+  const { me, profile } = useMe();
+  const { demo, devHeader } = useChain();
   const navigate = useNavigate();
+  // Quick switching between demo accounts only works with the local backend's dev login.
+  const quick = devHeader ? demo : [];
   const groups = [
-    { label: "Citizens", list: s.accounts.filter((a) => a.kind === "citizen") },
-    { label: "Lands Commission", list: s.accounts.filter((a) => a.kind === "officer") },
-    { label: "Public", list: s.accounts.filter((a) => a.kind === "public") },
-  ];
+    { label: "Citizens", list: quick.filter((a) => a.kind === "citizen") },
+    { label: "Lands Commission", list: quick.filter((a) => a.kind === "officer") },
+  ].filter((g) => g.list.length > 0);
+  const needsWallet = !!profile && profile.kind === "citizen" && hasMetaMask();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger className="flex items-center gap-2.5 rounded-lg px-1.5 py-1 hover:bg-muted">
@@ -147,19 +150,24 @@ function AccountSwitcher() {
             {i > 0 && <DropdownMenuSeparator />}
             <DropdownMenuLabel className="text-xs text-muted-foreground">{g.label}</DropdownMenuLabel>
             {g.list.map((a) => (
-              <DropdownMenuItem key={a.id} onClick={() => { switchAccount(a.id); toast(`Now acting as ${a.name}`); }} className="flex items-center gap-2">
+              <DropdownMenuItem key={a.email} onClick={async () => {
+                const r = await signInDemo(a);
+                if (r.ok) toast(`Now acting as ${a.name}`); else toast.error("Couldn't switch account", { description: r.error });
+              }} className="flex items-center gap-2">
                 <span className="flex-1">
                   <span className="block text-sm">{a.name}</span>
-                  <span className="block text-xs text-muted-foreground">{roleLine(a)}</span>
+                  <span className="block text-xs text-muted-foreground">{a.kind === "officer" ? `Lands Commission · ${a.roles.join(", ")}` : `Citizen · ${a.public_id}`}</span>
                 </span>
-                {a.id === me.id && <Check className="size-4 text-primary" />}
+                {a.public_id === me.id && <Check className="size-4 text-primary" />}
               </DropdownMenuItem>
             ))}
           </div>
         ))}
-        <DropdownMenuSeparator />
-        {hasMetaMask() && <DropdownMenuItem onClick={() => void connectWallet()}>Connect MetaMask</DropdownMenuItem>}
-        <DropdownMenuItem onClick={() => { signOut(); navigate({ to: "/login", replace: true }); }} className="text-bad">Sign out</DropdownMenuItem>
+        {groups.length > 0 && <DropdownMenuSeparator />}
+        {needsWallet && <DropdownMenuItem onClick={() => void connectWallet()}>{profile?.wallet_address ? "Connect MetaMask" : "Link MetaMask wallet"}</DropdownMenuItem>}
+        {profile
+          ? <DropdownMenuItem onClick={async () => { await signOut(); navigate({ to: "/login", replace: true }); }} className="text-bad">Sign out</DropdownMenuItem>
+          : <DropdownMenuItem onClick={() => navigate({ to: "/login" })}>Sign in</DropdownMenuItem>}
       </DropdownMenuContent>
     </DropdownMenu>
   );

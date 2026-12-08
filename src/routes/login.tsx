@@ -4,10 +4,11 @@ import { Eye, Landmark, ShieldCheck } from "lucide-react";
 import { Logo } from "@/components/lc/Shell";
 import { Mono } from "@/components/lc/ui";
 import { Button } from "@/components/ui/button";
-import { connectWallet, signInAs, useChain } from "@/lib/landchain/store";
-import { chainName, IS_LOCAL } from "@/lib/landchain/chain/config";
-import { hasMetaMask } from "@/lib/landchain/chain/client";
-import type { Account } from "@/lib/landchain/types";
+import { Input } from "@/components/ui/input";
+import { chainSnapshot, signIn, signInDemo, signOut, useChain } from "@/lib/landchain/store";
+import { chainName } from "@/lib/landchain/chain/config";
+import { SUPABASE_ENABLED } from "@/lib/landchain/auth";
+import type { DemoAccount } from "@/lib/landchain/api";
 
 export const Route = createFileRoute("/login")({
   head: () => ({
@@ -45,13 +46,21 @@ function Hero() {
   );
 }
 
-/** Chain mode: your identity is your wallet. Citizens connect MetaMask; on a local chain, demo accounts need no wallet. */
+/**
+ * Sign in to the LandChain backend: email + password through Supabase Auth (spec 5.2). Citizens link MetaMask
+ * afterwards; Lands Commission officers never need a wallet because the backend signs for them. On a local
+ * chain the backend also lists one-click demo accounts.
+ */
 function ChainLogin() {
-  const { state: s, status } = useChain();
+  const { status, demo, devHeader } = useChain();
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
-  const demo = s.accounts.filter((a) => a.address && a.kind !== "public");
-  const groups: [string, Account[]][] = [
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [demoPassword, setDemoPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const done = (officer: boolean) => navigate({ to: officer ? "/review" : "/", replace: true });
+  const groups: [string, DemoAccount[]][] = [
     ["Citizens", demo.filter((a) => a.kind === "citizen")],
     ["Lands Commission", demo.filter((a) => a.kind === "officer")],
   ];
@@ -61,31 +70,45 @@ function ChainLogin() {
       <div className="flex items-center justify-center p-6 lg:p-12">
         <div className="w-full max-w-sm">
           <div className="lg:hidden"><Logo /></div>
-          <h2 className="mt-6 text-2xl font-semibold lg:mt-0">Sign in with your wallet</h2>
-          <p className="mt-1 text-sm text-muted-foreground">Connected to <b className="text-foreground">{chainName}</b>. Every action is a real transaction on the LandChain contracts.</p>
+          <h2 className="mt-6 text-2xl font-semibold lg:mt-0">Sign in</h2>
+          <p className="mt-1 text-sm text-muted-foreground">Connected to <b className="text-foreground">{chainName}</b> through the LandChain backend. Every action is a real transaction on the LandChain contracts.</p>
 
           {status.kind === "error" && <p className="mt-4 rounded-lg bg-bad-soft px-3 py-2 text-sm text-bad" role="alert">{status.error}</p>}
+          {error && <p className="mt-4 rounded-lg bg-bad-soft px-3 py-2 text-sm text-bad" role="alert">{error}</p>}
 
-          <Button className="mt-6 w-full" disabled={busy || !hasMetaMask()} onClick={async () => {
-            setBusy(true);
-            const r = await connectWallet();
-            setBusy(false);
-            if (r.ok) navigate({ to: "/", replace: true });
-          }}>{busy ? "Waiting for MetaMask…" : hasMetaMask() ? "Connect MetaMask" : "MetaMask not installed"}</Button>
-          <p className="mt-2 text-xs text-muted-foreground">New here? Connect, then link your Ghana Card on the Identity page.</p>
+          {SUPABASE_ENABLED ? (
+            <form className="mt-6 space-y-3" onSubmit={async (e) => {
+              e.preventDefault();
+              setBusy(true); setError(null);
+              const r = await signIn(email, password);
+              setBusy(false);
+              if (r.ok) done(chainSnapshot().me?.kind === "officer"); else setError(r.error ?? "Couldn't sign in");
+            }}>
+              <Input type="email" autoComplete="email" placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+              <Input type="password" autoComplete="current-password" placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+              <Button className="w-full" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</Button>
+              <p className="text-xs text-muted-foreground">Citizens: after signing in, connect MetaMask and link your Ghana Card on the Identity page.</p>
+            </form>
+          ) : !devHeader && (
+            <p className="mt-6 rounded-lg border px-3 py-2 text-sm text-muted-foreground">Sign-in isn't configured for this build. Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY.</p>
+          )}
 
-          {IS_LOCAL && (
+          {demo.length > 0 && (
             <div className="mt-8 rounded-xl border bg-card p-4 text-xs">
               <div className="mb-1 font-semibold uppercase tracking-wide text-muted-foreground">Demo accounts · no wallet needed</div>
-              <p className="mb-2 text-muted-foreground">Ganache's unlocked accounts sign for these. Lands Commission accounts stand in for the wallets the backend will hold.</p>
-              {demo.length === 0 && <p className="text-muted-foreground">{status.kind === "loading" ? "Loading accounts from the chain…" : "No demo accounts found. Run npm run setup:local in landchain-contracts, then npm run contracts:sync here."}</p>}
+              <p className="mb-2 text-muted-foreground">The backend signs for these on the local chain: Ganache's unlocked accounts for citizens, the Lands Commission's role wallets for officers.</p>
+              {!devHeader && <Input type="password" className="mb-2 h-8 text-xs" placeholder="Demo password" value={demoPassword} onChange={(e) => setDemoPassword(e.target.value)} />}
               {groups.map(([label, list]) => list.length > 0 && (
                 <div key={label} className="mt-2">
                   <div className="px-1.5 pb-1 text-muted-foreground">{label}</div>
                   {list.map((a) => (
-                    <button key={a.id} type="button" onClick={() => { signInAs(a.id); navigate({ to: a.kind === "officer" ? "/review" : "/", replace: true }); }}
-                      className="flex w-full justify-between rounded px-1.5 py-1 text-left hover:bg-muted">
-                      <span>{a.name}</span><Mono>{a.kind === "officer" ? a.roles.join(", ") : a.id}</Mono>
+                    <button key={a.email} type="button" disabled={busy} onClick={async () => {
+                      setBusy(true); setError(null);
+                      const r = await signInDemo(a, demoPassword);
+                      setBusy(false);
+                      if (r.ok) done(a.kind === "officer"); else setError(r.error ?? "Couldn't sign in");
+                    }} className="flex w-full justify-between rounded px-1.5 py-1 text-left hover:bg-muted">
+                      <span>{a.name}</span><Mono>{a.kind === "officer" ? a.roles.join(", ") : a.public_id}</Mono>
                     </button>
                   ))}
                 </div>
@@ -93,7 +116,7 @@ function ChainLogin() {
             </div>
           )}
 
-          <Button variant="outline" className="mt-6 w-full" onClick={() => { signInAs("public"); navigate({ to: "/verify" }); }}>
+          <Button variant="outline" className="mt-6 w-full" onClick={async () => { await signOut(); navigate({ to: "/verify" }); }}>
             <Eye className="size-4" />Continue as public visitor (read only)
           </Button>
         </div>

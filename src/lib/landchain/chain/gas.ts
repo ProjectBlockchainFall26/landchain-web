@@ -1,19 +1,22 @@
-// Blockchain cost of a transaction, read from its receipt: gas used × effective gas price.
-import { publicIdOf, reader } from "./client";
+// Blockchain cost of each transaction on a parcel: gas used × effective gas price. The backend's indexer
+// stores every receipt, so this reads them from GET /parcels/{id}/receipt (spec 9.12) instead of the chain.
+import { api, type PersonRef } from "../api";
 
 export interface GasCost { hash: string; from: string; gasUsed: number; gasPriceGwei: number; costEth: number; block: number }
 
-export async function gasCost(hash: string): Promise<GasCost | null> {
+interface ReceiptOut {
+  transactions: { items: { label: string; tx_hash: string; signed_by: PersonRef | null; block: number; gas_used: number; gas_price_gwei: string; cost_eth: string }[] };
+}
+
+/** Gas cost per transaction hash for one parcel (owner and Lands Commission only; empty otherwise). */
+export async function receiptCosts(parcelId: string): Promise<Record<string, GasCost>> {
   try {
-    const r = await reader().web3.eth.getTransactionReceipt(hash);
-    const gasUsed = Number(r.gasUsed);
-    const price = BigInt(r.effectiveGasPrice ?? 0n);
-    return {
-      hash, from: publicIdOf(String(r.from)), gasUsed, block: Number(r.blockNumber),
-      gasPriceGwei: Number(price) / 1e9,
-      costEth: Number(BigInt(gasUsed) * price) / 1e18,
-    };
+    const r = await api<ReceiptOut>(`/parcels/${encodeURIComponent(parcelId)}/receipt`);
+    return Object.fromEntries(r.transactions.items.map((t) => [t.tx_hash, {
+      hash: t.tx_hash, from: t.signed_by?.public_id ?? "", gasUsed: t.gas_used, block: t.block,
+      gasPriceGwei: Number(t.gas_price_gwei), costEth: Number(t.cost_eth),
+    }]));
   } catch {
-    return null;
+    return {};
   }
 }

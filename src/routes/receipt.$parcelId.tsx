@@ -10,7 +10,7 @@ import { cedi, FEE_INFO } from "@/lib/landchain/fees";
 import { blockNo, fmtDate, shortHash } from "@/lib/landchain/format";
 import { canSeePrivate, shownName } from "@/lib/landchain/privacy";
 import { chainName } from "@/lib/landchain/chain/config";
-import { gasCost, type GasCost } from "@/lib/landchain/chain/gas";
+import { receiptCosts, type GasCost } from "@/lib/landchain/chain/gas";
 
 export const Route = createFileRoute("/receipt/$parcelId")({
   head: ({ params }) => ({
@@ -33,14 +33,14 @@ function ReceiptPage() {
   ] : [];
   // One transaction can emit several events (approval also mints): show it once.
   const unique = [...new Map(steps.map((x) => [x.tx, x])).values()].sort((a, b) => a.at - b.at);
-  const [gas, setGas] = useState<Record<string, GasCost | null>>({});
+  const [gas, setGas] = useState<Record<string, GasCost | undefined>>({});
   const key = unique.map((u) => u.tx).join(",");
   useEffect(() => {
     let live = true;
-    void Promise.all(unique.map(async (u) => [u.tx, await gasCost(u.tx)] as const)).then((all) => { if (live) setGas(Object.fromEntries(all)); });
+    if (p) void receiptCosts(p.id).then((all) => { if (live) setGas(all); });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [key, p?.id]);
 
   if (!p) return <Shell title="Receipt"><Empty>No parcel called {parcelId}.</Empty></Shell>;
   if (!canSeePrivate(me, p)) {
@@ -114,7 +114,7 @@ function ReceiptPage() {
                 </tr>);
             })}</tbody></table></div>
         )}
-        <p className="mt-3 text-xs text-muted-foreground">On {chainName} this is test ETH with no real value. Officer transactions would be paid by the Lands Commission's own wallet.</p>
+        <p className="mt-3 text-xs text-muted-foreground">On {chainName} this is test ETH with no real value. Officer transactions are paid by the Lands Commission's own wallet.</p>
       </Card>
       <p className="mt-4 text-xs text-muted-foreground">Fee amounts are what the registrar recorded from the official receipts. Suggested amounts come from published schedules and may be out of date; the Lands Commission and the GRA set the actual fees.</p>
     </Shell>
