@@ -59,7 +59,7 @@ function ChainLogin() {
   const [password, setPassword] = useState("");
   const [demoPassword, setDemoPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const done = (officer: boolean) => navigate({ to: officer ? "/review" : "/", replace: true });
+  const done = (officer: boolean) => navigate({ to: officer ? "/review" : "/map", replace: true });
   const groups: [string, DemoAccount[]][] = [
     ["Citizens", demo.filter((a) => a.kind === "citizen")],
     ["Lands Commission", demo.filter((a) => a.kind === "officer")],

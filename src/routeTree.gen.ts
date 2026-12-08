@@ -14,6 +14,7 @@ import { Route as ActivityRouteImport } from './routes/activity'
 import { Route as AssumptionsRouteImport } from './routes/assumptions'
 import { Route as IdentityRouteImport } from './routes/identity'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as MapRouteImport } from './routes/map'
 import { Route as ParcelsRouteImport } from './routes/parcels'
 import { Route as RegisterRouteImport } from './routes/register'
 import { Route as ReviewRouteImport } from './routes/review'
@@ -44,6 +45,11 @@ const IdentityRoute = IdentityRouteImport.update({
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
   path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MapRoute = MapRouteImport.update({
+  id: '/map',
+  path: '/map',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ParcelsRoute = ParcelsRouteImport.update({
@@ -83,6 +89,7 @@ export interface FileRoutesByFullPath {
   '/assumptions': typeof AssumptionsRoute
   '/identity': typeof IdentityRoute
   '/login': typeof LoginRoute
+  '/map': typeof MapRoute
   '/parcels': typeof ParcelsRoute
   '/register': typeof RegisterRoute
   '/review': typeof ReviewRoute
@@ -96,6 +103,7 @@ export interface FileRoutesByTo {
   '/assumptions': typeof AssumptionsRoute
   '/identity': typeof IdentityRoute
   '/login': typeof LoginRoute
+  '/map': typeof MapRoute
   '/parcels': typeof ParcelsRoute
   '/register': typeof RegisterRoute
   '/review': typeof ReviewRoute
@@ -110,6 +118,7 @@ export interface FileRoutesById {
   '/assumptions': typeof AssumptionsRoute
   '/identity': typeof IdentityRoute
   '/login': typeof LoginRoute
+  '/map': typeof MapRoute
   '/parcels': typeof ParcelsRoute
   '/register': typeof RegisterRoute
   '/review': typeof ReviewRoute
@@ -125,6 +134,7 @@ export interface FileRouteTypes {
     | '/assumptions'
     | '/identity'
     | '/login'
+    | '/map'
     | '/parcels'
     | '/register'
     | '/review'
@@ -138,6 +148,7 @@ export interface FileRouteTypes {
     | '/assumptions'
     | '/identity'
     | '/login'
+    | '/map'
     | '/parcels'
     | '/register'
     | '/review'
@@ -151,6 +162,7 @@ export interface FileRouteTypes {
     | '/assumptions'
     | '/identity'
     | '/login'
+    | '/map'
     | '/parcels'
     | '/register'
     | '/review'
@@ -165,6 +177,7 @@ export interface RootRouteChildren {
   AssumptionsRoute: typeof AssumptionsRoute
   IdentityRoute: typeof IdentityRoute
   LoginRoute: typeof LoginRoute
+  MapRoute: typeof MapRoute
   ParcelsRoute: typeof ParcelsRoute
   RegisterRoute: typeof RegisterRoute
   ReviewRoute: typeof ReviewRoute
@@ -208,6 +221,13 @@ declare module '@tanstack/react-router' {
       path: '/login'
       fullPath: '/login'
       preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/map': {
+      id: '/map'
+      path: '/map'
+      fullPath: '/map'
+      preLoaderRoute: typeof MapRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/parcels': {
@@ -261,6 +281,7 @@ const rootRouteChildren: RootRouteChildren = {
   AssumptionsRoute: AssumptionsRoute,
   IdentityRoute: IdentityRoute,
   LoginRoute: LoginRoute,
+  MapRoute: MapRoute,
   ParcelsRoute: ParcelsRoute,
   RegisterRoute: RegisterRoute,
   ReviewRoute: ReviewRoute,
