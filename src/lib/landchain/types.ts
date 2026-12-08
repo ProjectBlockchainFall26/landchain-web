@@ -41,12 +41,15 @@ export interface Parcel {
   status: ParcelStatus;
   owner: string; // public ID
   owners: string[]; // every owner since registration, oldest first (on chain)
+  // interest, holder, region, location, planNumber, gpsAddress, acres, docs: off chain (E10), checked by `record`
   pillars: LatLng[];
   registeredAt?: number | undefined;
   updatedAt: number;
   docs: Doc[];
   /** The backend's privacy decision for the current viewer (spec 11): "private" = may see names, documents, fees. */
   visibility?: "public" | "private" | undefined;
+  /** On chain: keccak256 of the Lands Commission's record of these details. `matches` = the stored record still hashes to it. */
+  record?: { hash: string | null; stored: boolean; matches: boolean } | undefined;
 }
 
 export type Decision = "waiting" | "approved" | "rejected" | "cancelled";

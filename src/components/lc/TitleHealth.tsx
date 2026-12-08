@@ -144,7 +144,13 @@ export function TitleHealth({ parcel: p, readOnly, showFullLink }: { parcel: Par
       </Section>
 
       <Section icon={<FileText />} title="Smart contract" summary={`Record #${p.recordId}`}>
-        <p className="px-1 text-xs text-muted-foreground">Stored in <Mono>TitleRegistry</Mono> as record #{p.recordId}{p.titleNo ? <>, ERC-721 token #{p.titleNo}</> : null}. Read with <Mono>getParcel({p.recordId})</Mono> and <Mono>ownerHistory({p.recordId})</Mono>; fees with <Mono>FeeLedger.paymentsOf({p.recordId})</Mono>.</p>
+        <p className="px-1 text-xs text-muted-foreground">Stored in <Mono>TitleRegistry</Mono> as record #{p.recordId}{p.titleNo ? <>, ERC-721 token #{p.titleNo}</> : null}: the parcel ID, boundary, owners and status. Read with <Mono>getParcel({p.recordId})</Mono>, <Mono>getBoundary({p.recordId})</Mono> and <Mono>ownerHistory({p.recordId})</Mono>.</p>
+        {p.record?.hash && (
+          <p className="px-1 text-xs text-muted-foreground">
+            The other details and the document fingerprints are kept by the Lands Commission. The contract holds their hash, <Mono>{p.record.hash.slice(0, 18)}…</Mono>:{" "}
+            {p.record.matches ? <span className="text-ok">the stored record matches it.</span> : p.record.stored ? <span className="text-bad">the stored record no longer matches it.</span> : <span className="text-bad">the record isn't in this database.</span>}
+          </p>
+        )}
       </Section>
 
       {showFullLink && <Link to="/title/$parcelId" params={{ parcelId: p.id }} className="block px-1 text-sm font-medium text-primary hover:underline">See full record →</Link>}
@@ -269,7 +275,7 @@ function TransferDialog({ open, onOpenChange, parcel }: { open: boolean; onOpenC
         {lookup && lookup.id === to.trim() && <p className={lookup.ok ? "text-xs text-ok" : "text-xs text-bad"}>{lookup.text}</p>}
         <ol className="space-y-1 rounded-lg bg-muted p-3 text-sm">
           <li>1. You send <Mono>requestTransfer</Mono>. The title is marked "transfer pending".</li>
-          <li>2. The registrar records the transfer fee receipt in <Mono>FeeLedger</Mono>.</li>
+          <li>2. The registrar records the transfer fee receipt with the Lands Commission.</li>
           <li>3. The registrar sends <Mono>approveTransfer</Mono>. The NFT moves to the new owner.</li>
         </ol>
         <DialogFooter>

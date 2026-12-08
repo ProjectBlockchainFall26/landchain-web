@@ -264,12 +264,22 @@ export const landchain = {
   approveApplication: (app: string) => runIntent("Registered: title NFT minted", officer(`/applications/${app}/approve`)),
   rejectApplication: (app: string, reason: string) => runIntent("Application rejected", officer(`/applications/${app}/reject`, { reason })),
 
-  // FeeLedger: the registrar records an official receipt (the backend hashes the receipt number)
-  recordPayment: (parcelId: string, kind: FeeKind, amount: number, receiptNo: string) => {
+  // Fees are off chain (E10): the registrar records an official receipt with the Lands Commission's backend.
+  // No transaction and no gas; the backend refuses an approval until the receipts it needs are recorded.
+  recordPayment: async (parcelId: string, kind: FeeKind, amount: number, receiptNo: string): Promise<ActResult> => {
     if (!receiptNo.trim()) return refuse("Add the official receipt number");
-    return runIntent(`${kind} receipt recorded`, officer(`/parcels/${encodeURIComponent(parcelId)}/payments`, {
-      kind, amount_ghs: amount.toFixed(2), receipt_no: receiptNo.trim(),
-    }));
+    try {
+      await api(`/parcels/${encodeURIComponent(parcelId)}/payments`, {
+        body: { kind, amount_ghs: amount.toFixed(2), receipt_no: receiptNo.trim() }, idempotent: true,
+      });
+      toast.success(`${kind} receipt recorded`);
+      await refresh(true);
+      return { ok: true };
+    } catch (e) {
+      const error = e instanceof Error ? e.message : String(e);
+      toast.error("Receipt not recorded", { description: error });
+      return { ok: false, error };
+    }
   },
 
   // TitleRegistry: transfer of ownership (the new owner is given by public ID; the backend resolves the address)

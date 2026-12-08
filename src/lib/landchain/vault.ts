@@ -1,5 +1,5 @@
 // Document vault: the actual files live OFF chain, with the Lands Commission (Supabase Storage behind the
-// Django backend, spec 9.4). Only their SHA-256 fingerprints go on chain. Files are uploaded BEFORE the
+// Django backend, spec 9.4). Their SHA-256 fingerprints go into the parcel record, whose hash is on chain. Files are uploaded BEFORE the
 // application is sent, so the backend can check the fingerprints and attach them when the chain confirms.
 import { api, ApiError } from "./api";
 import { API_URL } from "./chain/config";

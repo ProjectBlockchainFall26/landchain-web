@@ -92,6 +92,7 @@ export async function loadChainState(me: ApiMe | null, demo: DemoAccount[], bloc
     registeredAt: ms(d.registered_at) || undefined, updatedAt: ms(d.updated_at),
     docs: (d.documents ?? []).map((x) => ({ type: x.doc_type, hash: x.sha256, canOpen: x.can_open, fileAvailable: x.file_available })),
     visibility: d.visibility ?? "public",
+    record: d.record,
   }));
 
   // Applications: officers and applicants get the list; everyone sees each parcel's latest application.
