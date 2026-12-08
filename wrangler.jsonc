@@ -1,0 +1,17 @@
+// Cloudflare Worker config. Nitro merges this into .output/server/wrangler.json at build time
+// (main, assets and the module rules are filled in by nitro). Deploy with `npm run deploy:production`.
+{
+  "name": "landchain-web",
+  "compatibility_date": "2026-12-08",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  // Each uploaded version (CI preview for a pull request) gets its own <version>-<worker>.workers.dev URL.
+  "preview_urls": true,
+  "workers_dev": true,
+  "env": {
+    // Worker "landchain-web-production". VITE_* values are baked in at build time from .env.production.
+    "production": {
+      "vars": { "APP_ENV": "production" }
+    }
+  }
+}
