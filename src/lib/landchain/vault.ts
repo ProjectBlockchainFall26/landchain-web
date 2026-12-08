@@ -1,34 +1,38 @@
-// Document vault: where the actual files live, OFF chain. Only their SHA-256 fingerprints go on chain.
-//
-// In production this is the Lands Commission's storage behind the Django backend, readable only by officers
-// and the owner. For the class demo it is IndexedDB in this browser, so switching demo accounts in the same
-// browser shows the access rules; on another device the files simply aren't there (the fingerprints still are).
-export interface VaultFile { hash: string; name: string; type: string; mime: string; size: number; data: Blob; parcelId: string }
+// Document vault: the actual files live OFF chain, with the Lands Commission (Supabase Storage behind the
+// Django backend, spec 9.4). Only their SHA-256 fingerprints go on chain. Files are uploaded BEFORE the
+// application is sent, so the backend can check the fingerprints and attach them when the chain confirms.
+import { api, ApiError } from "./api";
+import { API_URL } from "./chain/config";
 
-const DB = "landchain-vault", STORE = "files";
-function open(): Promise<IDBDatabase> {
-  return new Promise((res, rej) => {
-    const r = indexedDB.open(DB, 1);
-    r.onupgradeneeded = () => r.result.createObjectStore(STORE, { keyPath: "hash" });
-    r.onsuccess = () => res(r.result);
-    r.onerror = () => rej(r.error);
-  });
-}
-async function tx<T>(mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-  const db = await open();
-  return new Promise((res, rej) => {
-    const req = run(db.transaction(STORE, mode).objectStore(STORE));
-    req.onsuccess = () => res(req.result);
-    req.onerror = () => rej(req.error);
-  });
+export interface StagedDocument { id: string; sha256: string; doc_type: string; name: string; mime: string; size_bytes: number; status: string }
+
+/** POST /documents: stores the file and returns the id to reference in POST /applications. */
+export function uploadDocument(file: File, docType: string, sha256?: string): Promise<StagedDocument> {
+  const form = new FormData();
+  form.set("file", file);
+  form.set("doc_type", docType);
+  if (sha256) form.set("sha256", sha256);
+  return api<StagedDocument>("/documents", { form });
 }
 
-export const putFile = (f: VaultFile) => tx("readwrite", (s) => s.put(f)).then(() => undefined);
-export const getFile = (hash: string) => tx<VaultFile | undefined>("readonly", (s) => s.get(hash) as IDBRequest<VaultFile | undefined>);
+export type OpenResult = { ok: true } | { ok: false; reason: string };
 
-export async function openFile(hash: string) {
-  const f = await getFile(hash);
-  if (!f) return false;
-  window.open(URL.createObjectURL(f.data), "_blank", "noopener");
-  return true;
+/** Opens a document through a short-lived signed link. Only the owner and the Lands Commission may. */
+export async function openFile(hash: string, parcelId: string): Promise<OpenResult> {
+  // Open the tab first (inside the click) so pop-up blockers allow it, then point it at the signed link.
+  const tab = typeof window !== "undefined" ? window.open("about:blank", "_blank") : null;
+  try {
+    const r = await api<{ url: string }>(`/documents/${hash}/url`, { query: { parcel_id: parcelId } });
+    const url = r.url.startsWith("/") ? `${API_URL}${r.url}` : r.url;
+    if (tab) tab.location.href = url; else window.open(url, "_blank", "noopener");
+    return { ok: true };
+  } catch (e) {
+    tab?.close();
+    return { ok: false, reason: e instanceof ApiError || e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** "Have a copy? Check it against the register." Only the fingerprint is sent; the file stays on this device. */
+export function checkDocument(parcelId: string, sha256: string) {
+  return api<{ match: boolean; doc_type: string | null; message: string }>(`/parcels/${encodeURIComponent(parcelId)}/documents/check`, { body: { sha256 } });
 }

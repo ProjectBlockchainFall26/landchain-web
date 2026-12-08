@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   ArrowRightLeft, CheckCircle2, Clock, EyeOff, FileCheck2, FileText, History, Lock, Mail, MapPin, Receipt, ShieldCheck, User, Users,
@@ -6,7 +6,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { landchain, sha256Hex, useMe } from "@/lib/landchain/store";
 import { account, applicationFor, getHistory, openTransfer, paymentsFor } from "@/lib/landchain/engine";
@@ -15,7 +14,8 @@ import { cedi } from "@/lib/landchain/fees";
 import { toDMS } from "@/lib/landchain/geo";
 import { canSeePrivate, shownName } from "@/lib/landchain/privacy";
 import { markEnquiry, sendEnquiry, useEnquiries } from "@/lib/landchain/enquiries";
-import { openFile } from "@/lib/landchain/vault";
+import { checkDocument, openFile } from "@/lib/landchain/vault";
+import { api } from "@/lib/landchain/api";
 import type { Parcel } from "@/lib/landchain/types";
 import { toast } from "sonner";
 import { Mono, Pill, Row, Section } from "./ui";
@@ -164,15 +164,19 @@ function DocumentsSection({ parcel: p, priv }: { parcel: Parcel; priv: boolean }
       {p.docs.map((d) => (
         <div key={d.hash} className="flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs">
           <span><span className="font-medium">{d.type}</span><Mono className="block text-muted-foreground">{d.hash.slice(0, 22)}…</Mono></span>
-          {priv && <Button size="sm" variant="ghost" onClick={async () => { if (!(await openFile(d.hash))) toast.info("This file isn't in this device's vault", { description: "Seeded demo parcels have fingerprints only. Files you upload when registering can be opened here." }); }}>Open</Button>}
+          {priv && (d.fileAvailable === false
+            ? <span className="text-muted-foreground">Fingerprint only</span>
+            : <Button size="sm" variant="ghost" onClick={async () => { const r = await openFile(d.hash, p.id); if (!r.ok) toast.info("Can't open this file", { description: r.reason }); }}>Open</Button>)}
         </div>
       ))}
       <label className="block px-1 pt-1 text-xs text-muted-foreground">Have a copy? Check it against the register:
         <Input className="mt-1" type="file" onChange={async (e) => {
           const f = e.target.files?.[0];
           if (!f) return setCheck(undefined);
+          // Only the fingerprint is sent; the file never leaves this device.
           const h = await sha256Hex(await f.arrayBuffer());
-          setCheck({ name: f.name, match: p.docs.find((d) => d.hash.toLowerCase() === h.toLowerCase())?.type });
+          const r = await checkDocument(p.id, h).catch(() => null);
+          setCheck({ name: f.name, match: r ? (r.match ? r.doc_type ?? "document" : undefined) : p.docs.find((d) => d.hash.toLowerCase() === h.toLowerCase())?.type });
         }} />
       </label>
       {check && (check.match
@@ -203,7 +207,7 @@ function EnquiriesSection({ parcelId }: { parcelId: string }) {
 }
 
 function EnquiryDialog({ open, onOpenChange, parcel }: { open: boolean; onOpenChange: (o: boolean) => void; parcel: Parcel }) {
-  const { me } = useMe();
+  const [busy, setBusy] = useState(false);
   const [name, setName] = useState("");
   const [contact, setContact] = useState("");
   const [message, setMessage] = useState("");
@@ -219,10 +223,15 @@ function EnquiryDialog({ open, onOpenChange, parcel }: { open: boolean; onOpenCh
         <label className="text-sm">Message<Textarea className="mt-1" value={message} onChange={(e) => setMessage(e.target.value)} placeholder="I'm interested in buying this plot. Is it available?" /></label>
         <p className="text-xs text-muted-foreground">Kept off the blockchain: contact details must never be public.</p>
         <DialogFooter>
-          <Button disabled={!name.trim() || !contact.trim() || !message.trim()} onClick={() => {
-            sendEnquiry({ parcelId: parcel.id, to: parcel.owner, from: me.id, name: name.trim(), contact: contact.trim(), message: message.trim() });
-            toast.success("Enquiry sent to the owner");
-            setMessage(""); onOpenChange(false);
+          <Button disabled={busy || !name.trim() || !contact.trim() || !message.trim()} onClick={async () => {
+            setBusy(true);
+            try {
+              const msg = await sendEnquiry({ parcelId: parcel.id, name: name.trim(), contact: contact.trim(), message: message.trim() });
+              toast.success("Enquiry sent to the owner", { description: msg });
+              setMessage(""); onOpenChange(false);
+            } catch (e) {
+              toast.error("Couldn't send the enquiry", { description: e instanceof Error ? e.message : String(e) });
+            } finally { setBusy(false); }
           }}>Send enquiry</Button>
         </DialogFooter>
       </DialogContent>
@@ -233,7 +242,19 @@ function EnquiryDialog({ open, onOpenChange, parcel }: { open: boolean; onOpenCh
 function TransferDialog({ open, onOpenChange, parcel }: { open: boolean; onOpenChange: (o: boolean) => void; parcel: Parcel }) {
   const { s, me } = useMe();
   const [to, setTo] = useState("");
-  const people = s.accounts.filter((a) => a.kind === "citizen" && a.id !== me.id);
+  const [lookup, setLookup] = useState<{ id: string; text: string; ok: boolean }>();
+  const people = s.accounts.filter((a) => a.kind === "citizen" && a.id !== me.id && a.id.startsWith("GH-"));
+  const valid = /^GH-[0-9a-f]{8}$/i.test(to.trim());
+  useEffect(() => {
+    const id = to.trim();
+    if (!/^GH-[0-9a-f]{8}$/i.test(id)) return setLookup(undefined);
+    let live = true;
+    // The backend says only whether this person can receive a title, never who they are (spec 9.3).
+    void api<{ exists: boolean; verified: boolean; is_you: boolean }>("/identities/lookup", { query: { public_id: id } })
+      .then((r) => live && setLookup({ id, ok: r.verified && !r.is_you, text: r.is_you ? "That's you." : !r.exists ? "No LandChain profile has this public ID." : r.verified ? "Verified: can receive a title." : "Not verified yet: they can't receive a title." }))
+      .catch(() => live && setLookup(undefined));
+    return () => { live = false; };
+  }, [to]);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
@@ -241,20 +262,18 @@ function TransferDialog({ open, onOpenChange, parcel }: { open: boolean; onOpenC
           <DialogTitle>Transfer {parcel.id}</DialogTitle>
           <DialogDescription>For a sale or gift already agreed off the platform. The registrar checks the indenture, records the transfer fee and approves.</DialogDescription>
         </DialogHeader>
-        <label className="text-sm">New owner (must have a verified Ghana Card)</label>
-        <Select value={to} onValueChange={setTo}>
-          <SelectTrigger><SelectValue placeholder="Choose a person" /></SelectTrigger>
-          <SelectContent>{people.map((a) => (
-            <SelectItem key={a.id} value={a.id}>{a.name} · {a.id}{a.identity !== "verified" ? " (not verified)" : ""}</SelectItem>
-          ))}</SelectContent>
-        </Select>
+        <label className="text-sm">New owner's public ID (they must have a verified Ghana Card)
+          <Input className="mt-1 font-mono" list="lc-transfer-people" value={to} onChange={(e) => setTo(e.target.value)} placeholder="GH-9c2a41d0" />
+        </label>
+        <datalist id="lc-transfer-people">{people.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</datalist>
+        {lookup && lookup.id === to.trim() && <p className={lookup.ok ? "text-xs text-ok" : "text-xs text-bad"}>{lookup.text}</p>}
         <ol className="space-y-1 rounded-lg bg-muted p-3 text-sm">
           <li>1. You send <Mono>requestTransfer</Mono>. The title is marked "transfer pending".</li>
           <li>2. The registrar records the transfer fee receipt in <Mono>FeeLedger</Mono>.</li>
           <li>3. The registrar sends <Mono>approveTransfer</Mono>. The NFT moves to the new owner.</li>
         </ol>
         <DialogFooter>
-          <Button disabled={!to} onClick={async () => { const r = await landchain.requestTransfer(parcel.id, to); if (r.ok) onOpenChange(false); }}>Request transfer</Button>
+          <Button disabled={!valid} onClick={async () => { const r = await landchain.requestTransfer(parcel.id, to.trim()); if (r.ok) onOpenChange(false); }}>Request transfer</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

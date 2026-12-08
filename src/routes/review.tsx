@@ -126,7 +126,9 @@ function ApplicationDialog({ app: initial, onClose }: { app: Application; onClos
               {p.docs.map((d) => (
                 <div key={d.hash} className="flex items-center justify-between gap-2 text-xs">
                   <span>{d.type}<br /><Mono className="text-muted-foreground">{d.hash.slice(0, 26)}…</Mono></span>
-                  <Button size="sm" variant="ghost" onClick={async () => { if (!(await openFile(d.hash))) toast.info("File not in this device's vault", { description: "Seeded parcels have fingerprints only." }); }}>Open</Button>
+                  {d.fileAvailable === false
+                    ? <span className="text-muted-foreground">Fingerprint only</span>
+                    : <Button size="sm" variant="ghost" onClick={async () => { const r = await openFile(d.hash, p.id); if (!r.ok) toast.info("Can't open this file", { description: r.reason }); }}>Open</Button>}
                 </div>
               ))}
             </div>

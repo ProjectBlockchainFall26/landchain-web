@@ -1,31 +1,50 @@
-// Which chain the app talks to. Set in .env.local (see .env.example).
-//   VITE_CHAIN_ID        1337 (local Ganache, default) or 11155111 (Sepolia)
-//   VITE_RPC_URL         RPC used for reads (and for signing with Ganache's unlocked accounts on a local chain)
-import deployments from "./generated/deployments.json";
-import demoAccounts from "./generated/demo-accounts.json";
+// Where the app's backend lives, and which chain that backend talks to.
+//
+// Build-time settings (.env.local / .env.production, all public: they end up in the browser bundle):
+//   VITE_API_URL                     LandChain Django API, e.g. http://127.0.0.1:8000 (no /api/v1)
+//   VITE_SUPABASE_URL                Supabase project URL (sign-in). Empty = local dev login (X-Dev-User)
+//   VITE_SUPABASE_PUBLISHABLE_KEY    Supabase publishable (anon) key
+//
+// Everything about the chain (id, name, explorer, contract addresses, features) comes from the backend's
+// GET /config at start-up (spec 9.1), so the frontend no longer ships ABIs or addresses and never talks
+// to an RPC node itself. The values below are the defaults until /config answers.
+const env = import.meta.env;
+
+// Local development defaults to the runserver address; a production build must name its backend.
+export const API_URL: string = String(env["VITE_API_URL"] || (env.DEV ? "http://127.0.0.1:8000" : "")).replace(/\/+$/, "");
+export const SUPABASE_URL: string = String(env["VITE_SUPABASE_URL"] ?? "");
+export const SUPABASE_KEY: string = String(env["VITE_SUPABASE_PUBLISHABLE_KEY"] ?? env["VITE_SUPABASE_ANON_KEY"] ?? "");
 
 export type ContractName = "LandAccessControl" | "IdentityRegistry" | "TitleRegistry" | "FeeLedger";
 
-interface Deployment { network: string; startBlock: number; deployedAt: string; contracts: Record<ContractName, string> }
+/** GET /config (spec 9.1). */
+export interface ServerConfig {
+  chain_id: number;
+  chain_name: string;
+  is_local: boolean;
+  rpc_url_public: string | null;
+  explorer: string | null;
+  contracts: Record<ContractName, string>;
+  deployment: { network: string; start_block: number; deployed_at: string } | null;
+  features: { dev_unlocked_signing: boolean; demo_accounts: boolean; sms_relay: boolean };
+}
 
-const env = import.meta.env;
-export const CHAIN_ID = Number(env["VITE_CHAIN_ID"] ?? 1337);
-export const IS_LOCAL = CHAIN_ID === 1337;
+// Live bindings: modules that import these see the values from /config once applyConfig() has run.
+export let CHAIN_ID = 0;
+export let IS_LOCAL = false;
+export let chainName = "LandChain";
+export let EXPLORER: string | null = null;
+export let RPC_URL_PUBLIC: string | null = null;
+export let serverConfig: ServerConfig | null = null;
 
-const DEFAULT_RPC: Record<number, string> = {
-  1337: "http://127.0.0.1:7545",
-  11155111: "https://ethereum-sepolia-rpc.publicnode.com",
-};
-export const RPC_URL: string = env["VITE_RPC_URL"] ?? DEFAULT_RPC[CHAIN_ID] ?? "http://127.0.0.1:7545";
-
-export const CHAIN_NAME: Record<number, string> = { 1337: "Local Ganache", 11155111: "Sepolia testnet" };
-export const chainName = CHAIN_NAME[CHAIN_ID] ?? `Chain ${CHAIN_ID}`;
-export const EXPLORER: string | null = CHAIN_ID === 11155111 ? "https://sepolia.etherscan.io" : null;
-
-export const deployment: Deployment | undefined = (deployments as Record<string, Deployment>)[String(CHAIN_ID)];
-
-/** Display names for the seeded Ganache accounts. Names never go on chain. */
-export const DEMO_LABELS: { address: string; name: string }[] = IS_LOCAL ? demoAccounts : [];
+export function applyConfig(c: ServerConfig) {
+  serverConfig = c;
+  CHAIN_ID = c.chain_id;
+  IS_LOCAL = c.is_local;
+  chainName = c.chain_name;
+  EXPLORER = c.explorer;
+  RPC_URL_PUBLIC = c.rpc_url_public;
+}
 
 /** Coordinates are integer micro-degrees on chain (Solidity has no decimals). */
 export const toMicro = (deg: number) => Math.round(deg * 1e6);

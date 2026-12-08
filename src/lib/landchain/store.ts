@@ -1,76 +1,95 @@
-// Single LandChain service layer. Screens call these functions and read useChain()/useMe(); they never
-// talk to the chain directly. Reads come from the deployed contracts (chain/snapshot.ts); every write is a
-// real transaction (chain/client.ts).
+// Single LandChain service layer. Screens call these functions and read useChain()/useMe(); they never talk to
+// the chain or the API directly. Since J4 every contract read and write goes through the LandChain backend
+// (spec 16): reads come from its index of the contracts (chain/snapshot.ts); writes are transaction intents
+// that the backend prepares and either signs itself (Lands Commission role wallets) or hands to the
+// citizen's wallet to sign (chain/client.ts).
 import { useSyncExternalStore } from "react";
 import Web3 from "web3";
 import { toast } from "sonner";
 import * as E from "./engine";
-import type { ChainState, Tx } from "./types";
-import { chainName, CHAIN_ID, deployment, RPC_URL, toMicro } from "./chain/config";
-import { chainCardHash, connectMetaMask, publicIdOf, reader, RevertError, send } from "./chain/client";
-import { loadChainState, recordRevert, rememberName } from "./chain/snapshot";
-import { areaAcres } from "./geo";
-import { FEE_INDEX } from "./fees";
+import type { ChainState } from "./types";
+import { API_URL, applyConfig, chainName, serverConfig, type ServerConfig } from "./chain/config";
+import { chainCardHash, connectMetaMask, metaMaskAddress, sendPrepared, signMessage, walletErrorText } from "./chain/client";
+import { loadChainState, meAccount, meId } from "./chain/snapshot";
+import { api, ApiError, type ApiMe, type ChainStatusOut, type DemoAccount, type DemoAccounts, type TxIntent } from "./api";
+import { initAuth, isSignedIn, signInDev, signInWithPassword, signOutEverywhere } from "./auth";
+import type { Enquiry } from "./enquiries";
 import type { FeeKind } from "./types";
-
-const ACCT_KEY = `landchain-account:${CHAIN_ID}`;
-const AUTH_KEY = `landchain-signed-in:${CHAIN_ID}`;
 
 export type ChainStatus =
   | { kind: "loading"; rpc: string; name: string }
-  | { kind: "ok"; rpc: string; name: string; chainId: number }
+  | { kind: "ok"; rpc: string; name: string; chainId: number; indexedBlock: number; headBlock: number }
   | { kind: "error"; rpc: string; name: string; error: string };
 
+const PUBLIC = "public";
 const emptyState = (): ChainState => ({
-  block: 0, accounts: [{ id: "public", name: "Public visitor", kind: "public", roles: [], identity: "none" }],
+  block: 0, accounts: [{ id: PUBLIC, name: "Public visitor", kind: "public", roles: [], identity: "none" }],
   parcels: [], applications: [], transfers: [], payments: [], history: [], txs: [], notifications: [],
 });
-const initialStatus = (): ChainStatus => ({ kind: "loading", rpc: RPC_URL, name: chainName });
+const initialStatus = (): ChainStatus => ({ kind: "loading", rpc: API_URL, name: "LandChain backend" });
 
 let state: ChainState = emptyState();
-let current = "public";
-let signedIn = false;
+let me: ApiMe | null = null;
+let demo: DemoAccount[] = [];
+let devHeader = false;
+let enquiries: Enquiry[] = [];
 let ready = false;
 let status: ChainStatus = initialStatus();
-type Snap = { state: ChainState; current: string; signedIn: boolean; ready: boolean; status: ChainStatus };
+
+type Snap = { state: ChainState; current: string; signedIn: boolean; ready: boolean; status: ChainStatus; me: ApiMe | null; demo: DemoAccount[]; devHeader: boolean; enquiries: Enquiry[] };
 let serverSnap: Snap | null = null;
 let snap: Snap | null = null;
 const listeners = new Set<() => void>();
+const current = () => (me ? meId(me) : PUBLIC);
 
 function get() {
-  if (!snap) snap = { state, current, signedIn, ready, status };
+  snap ??= { state, current: current(), signedIn: !!me, ready, status, me, demo, devHeader, enquiries };
   return snap;
 }
 function emit() {
-  snap = { state, current, signedIn, ready, status };
-  if (typeof window !== "undefined") {
-    localStorage.setItem(ACCT_KEY, current);
-    localStorage.setItem(AUTH_KEY, signedIn ? "1" : "0");
-  }
+  snap = null;
+  get();
   listeners.forEach((l) => l());
 }
 
 // ---------- loading and polling ----------
 let loading: Promise<void> | null = null;
-let lastBlock = -1;
+let lastIndexed = -1;
+let lastWho = "";
+let configLoaded = false;
+
 async function refresh(force = false) {
-  if (loading) return loading;
+  if (loading) { if (force) await loading; else return loading; }
   loading = (async () => {
     try {
-      if (!deployment) throw new Error(`No contracts recorded for chain ${CHAIN_ID}. Deploy them, then run npm run contracts:sync.`);
-      const block = Number(await reader().web3.eth.getBlockNumber());
-      if (!force && block === lastBlock && status.kind === "ok") return;
-      state = await loadChainState();
-      lastBlock = block;
-      status = { kind: "ok", rpc: RPC_URL, name: chainName, chainId: CHAIN_ID };
+      if (!configLoaded) {
+        applyConfig(await api<ServerConfig>("/config"));
+        configLoaded = true;
+        if (serverConfig?.features.demo_accounts) {
+          const d = await api<DemoAccounts>("/dev/demo-accounts").catch(() => null);
+          demo = d?.accounts ?? [];
+          devHeader = !!d?.dev_header;
+        }
+      }
+      const cs = await api<ChainStatusOut>("/chain/status");
+      if (cs.kind === "error") throw new Error(cs.error ?? "The backend can't reach the chain");
+      me = (await isSignedIn()) ? await api<ApiMe>("/me").catch((e) => {
+        if (e instanceof ApiError && e.status === 401) { void signOutEverywhere(); return null; }
+        throw e;
+      }) : null;
+      const who = me ? `${me.user_id}:${me.wallet_address}:${me.identity.status}` : PUBLIC;
+      const indexed = cs.indexed_block ?? 0;
+      if (force || indexed !== lastIndexed || who !== lastWho || status.kind !== "ok") {
+        const loaded = await loadChainState(me, demo, indexed);
+        state = loaded.state;
+        enquiries = loaded.enquiries;
+        lastIndexed = indexed;
+        lastWho = who;
+      }
+      status = { kind: "ok", rpc: API_URL, name: cs.name || chainName, chainId: cs.chain_id, indexedBlock: indexed, headBlock: cs.head_block ?? indexed };
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      status = {
-        kind: "error", rpc: RPC_URL, name: chainName,
-        error: /fetch|ECONNREFUSED|connection/i.test(msg) ? `Can't reach ${RPC_URL}. Is the chain running?`
-          : /decoding|Returned values aren't valid|execute a function inside a smart contract/i.test(msg) ? "This chain doesn't have the current LandChain contracts. In landchain-contracts run npm run chain:fresh, then npm run setup:local, then npm run contracts:sync here."
-          : msg,
-      };
+      status = { kind: "error", rpc: API_URL, name: configLoaded ? chainName : "LandChain backend", error: msg };
     } finally {
       ready = true;
       loading = null;
@@ -81,170 +100,190 @@ async function refresh(force = false) {
 }
 export const reloadChain = () => refresh(true);
 
+let started = false;
 /** Call once on the client after hydration. */
 export function hydrateFromStorage() {
-  try {
-    const a = localStorage.getItem(ACCT_KEY);
-    if (a) current = a;
-    signedIn = localStorage.getItem(AUTH_KEY) === "1";
-  } catch { /* ignore */ }
+  if (started) return;
+  started = true;
+  initAuth(() => void refresh(true));
   get();
   void refresh(true);
-  setInterval(() => void refresh(), 3000); // picks up blocks mined by other people / tabs
+  setInterval(() => void refresh(), 3000); // picks up blocks the backend has indexed since
 }
 
 export function useChain() {
   return useSyncExternalStore(
     (l) => { listeners.add(l); return () => listeners.delete(l); },
     get,
-    () => (serverSnap ??= { state: emptyState(), current: "public", signedIn: false, ready: false, status: initialStatus() }),
+    () => (serverSnap ??= { state: emptyState(), current: PUBLIC, signedIn: false, ready: false, status: initialStatus(), me: null, demo: [], devHeader: false, enquiries: [] }),
   );
 }
 /** Current snapshot outside React (tests, scripts). */
 export const chainSnapshot = () => get();
 export function useMe() {
-  const { state: s, current, signedIn: si, ready: r } = useChain();
-  const c = !r || si ? current : "public";
-  return { s, me: E.account(s, c) ?? E.account(s, "public")!, id: c };
+  const { state: s, current: c, me: m } = useChain();
+  const acct = (m && E.account(s, c)) ?? (m ? meAccount(m) : E.account(s, PUBLIC)!);
+  return { s, me: acct, id: acct.id, profile: m };
 }
 
-export function switchAccount(id: string) { current = id; emit(); }
-export function signOut() { signedIn = false; emit(); }
-export function signInAs(id: string) { current = id; signedIn = true; emit(); }
+// ---------- signing in ----------
+type ActResult = { ok: boolean; error?: string | undefined };
 
-/** Connect MetaMask and act as its selected account. */
-export async function connectWallet() {
+export async function signIn(email: string, password: string): Promise<ActResult> {
   try {
-    const address = await connectMetaMask((next) => {
-      if (next) { current = publicIdOf(next); void refresh(true); } else { signOut(); }
-    });
-    current = publicIdOf(address);
-    signedIn = true;
+    await signInWithPassword(email, password);
     await refresh(true);
-    toast.success("Wallet connected", { description: `${chainName} · ${publicIdOf(address)}` });
-    return { ok: true as const };
+    return { ok: true };
   } catch (e) {
-    const error = errorText(e);
-    toast.error("Couldn't connect the wallet", { description: error });
-    return { ok: false as const, error };
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
 }
 
-/** MetaMask rejects with plain objects ({ code, message }), not Errors. */
-function errorText(e: unknown): string {
-  if (e instanceof Error) return e.message;
-  if (e && typeof e === "object") {
-    const o = e as { code?: number; message?: string };
-    if (o.code === 4001) return "You cancelled the request in MetaMask";
-    if (o.code === -32002) return "MetaMask already has a request open. Click the MetaMask icon to finish it.";
-    if (o.message) return o.message;
+/** One-click demo sign-in (local chain): dev header when the backend allows it, else the demo password. */
+export async function signInDemo(a: DemoAccount, password?: string): Promise<ActResult> {
+  if (devHeader) {
+    signInDev(a.email);
+    await refresh(true);
+    return me ? { ok: true } : { ok: false, error: status.kind === "error" ? status.error : "Couldn't sign in" };
   }
-  return String(e);
+  if (!password) return { ok: false, error: "Enter the demo password" };
+  return signIn(a.email, password);
+}
+
+export async function signOut() {
+  await signOutEverywhere();
+  me = null;
+  await refresh(true);
+}
+
+/** Connect MetaMask and link it to the signed-in account with Sign-In with Ethereum (spec 5.4). */
+export async function connectWallet(): Promise<ActResult> {
+  try {
+    if (!me) throw new Error("Sign in first, then connect your wallet.");
+    const address = await connectMetaMask(() => void refresh(true));
+    if (me.wallet_address) {
+      if (me.wallet_address.toLowerCase() !== address) throw new Error(`MetaMask is on ${address.slice(0, 8)}…, but your account is linked to ${me.wallet_address.slice(0, 8)}…. Switch accounts in MetaMask.`);
+      toast.success("Wallet connected", { description: `${chainName} · ${me.public_id}` });
+      return { ok: true };
+    }
+    const { message } = await api<{ message: string }>("/auth/wallet/nonce", { body: { address } });
+    const signature = await signMessage(address, message);
+    me = await api<ApiMe>("/auth/wallet/verify", { body: { message, signature } });
+    await refresh(true);
+    toast.success("Wallet linked to your account", { description: `${chainName} · ${me.public_id}` });
+    return { ok: true };
+  } catch (e) {
+    const error = e instanceof ApiError ? e.message : walletErrorText(e);
+    toast.error("Couldn't connect the wallet", { description: error });
+    return { ok: false, error };
+  }
 }
 
 /** keccak256 of a Ghana Card number. Only this hash is sent; the number never leaves the browser. */
 export const hashCard = (card: string) => chainCardHash(card);
-/** Names stay on this device (never on chain). */
-export function setMyName(name: string) {
-  const me = get().state.accounts.find((a) => a.id === current);
-  if (me?.address) { rememberName(me.address, name.trim()); void refresh(true); }
+/** Names are off chain, in the backend's profile (PATCH /me). */
+export async function setMyName(name: string) {
+  if (!me || !name.trim()) return;
+  me = await api<ApiMe>("/me", { method: "PATCH", body: { full_name: name.trim() } });
+  await refresh(true);
 }
 
 // ---------- writes ----------
-type ActResult = { ok: boolean; error?: string | undefined };
-interface Call { contract: Parameters<typeof send>[0]; method: string; args: unknown[]; label: string }
+const DONE = new Set(["confirmed", "reverted", "failed", "expired"]);
+const sleep = (n: number) => new Promise((r) => setTimeout(r, n));
 
-/** Sends one contract call from the current account, with progress toasts. */
-async function chainAct(success: string, build: (s: ChainState, me: string) => Call | string): Promise<ActResult> {
-  const s = get().state;
-  const me = s.accounts.find((a) => a.id === current);
-  const t: { id?: string | number } = {}; // the progress toast, once there is one
-  const fail = async (error: string, call?: Call): Promise<ActResult> => {
-    if (call && me) {
-      const tx: Tx = { hash: E.fakeHash(`${Date.now()}${call.method}`), contract: call.contract, fn: call.method, args: call.label, from: me.id, block: s.block, at: Date.now(), status: "Reverted", error };
-      recordRevert(tx);
-    }
-    toast.error(call ? "Transaction reverted" : "Can't send this", { ...t, description: error });
+/** Drives one transaction intent to the end (spec 16, runIntent), with the same toasts as before. */
+async function runIntent(success: string, start: () => Promise<{ intent: TxIntent }>): Promise<ActResult> {
+  const t = toast.loading(`Sending to ${chainName}…`);
+  const fail = async (title: string, error: string): Promise<ActResult> => {
+    toast.error(title, { id: t, description: error });
     await refresh(true);
     return { ok: false, error };
   };
-  if (!me?.address) return fail(me?.kind === "public" ? "Public visitors can't send transactions. Sign in first." : "Sign in with a wallet first.");
-  const call = build(s, me.address);
-  if (typeof call === "string") return fail(call);
-
-  t.id = toast.loading(`Sending to ${chainName}…`);
+  let it: TxIntent;
   try {
-    const sent = await send(call.contract, call.method, call.args, me.address);
-    await refresh(true);
-    toast.success(success, { ...t, description: `Confirmed in block ${sent.block.toLocaleString("en-US")} · ${sent.hash.slice(0, 10)}…` });
-    return { ok: true };
+    it = (await start()).intent;
+    if (it.status === "awaiting_signature") {
+      const wallet = me?.wallet_address?.toLowerCase();
+      if (wallet && metaMaskAddress() === wallet && it.tx) {
+        try {
+          const hash = await sendPrepared(it.tx);
+          it = await api<TxIntent>(`/chain/intents/${it.id}/submitted`, { body: { tx_hash: hash } });
+        } catch (e) {
+          if (e instanceof ApiError) throw e;
+          const o = (e ?? {}) as { code?: number; message?: string };
+          await api(`/chain/intents/${it.id}/rejected-by-wallet`, { body: { code: o.code ?? 0, message: o.message ?? String(e) } }).catch(() => undefined);
+          return fail("Transaction not sent", walletErrorText(e));
+        }
+      } else if (serverConfig?.features.dev_unlocked_signing) {
+        it = await api<TxIntent>(`/chain/intents/${it.id}/dev-sign`, { body: {} });
+      } else {
+        return fail("Connect your wallet", "Connect MetaMask with your linked account to sign this transaction.");
+      }
+    }
+    for (let i = 0; !DONE.has(it.status) && i < 120; i++) {
+      await sleep(1000);
+      it = await api<TxIntent>(`/chain/intents/${it.id}`);
+    }
   } catch (e) {
-    return fail(e instanceof RevertError ? e.message : errorText(e), call);
+    const err = e instanceof ApiError ? e : null;
+    return fail(err?.code === "CHAIN_REVERT" ? "Transaction reverted" : "Can't send this", e instanceof Error ? e.message : String(e));
   }
+  if (it.status !== "confirmed") {
+    if (!DONE.has(it.status)) return fail("Still waiting for the chain", "The transaction was sent but isn't confirmed yet. It will appear once it is mined.");
+    return fail(it.status === "reverted" ? "Transaction reverted" : "Transaction failed", it.revert_reason ?? it.error ?? it.status);
+  }
+  await refresh(true);
+  toast.success(it.success_message || success, {
+    id: t, description: it.block ? `Confirmed in block ${it.block.toLocaleString("en-US")}${it.tx_hash ? ` · ${it.tx_hash.slice(0, 10)}…` : ""}` : undefined,
+  });
+  return { ok: true };
 }
 
-// Lookups from the UI's ids to on-chain ids.
-const num = (id: string) => Number(id.split("-").pop());
-const addr = (s: ChainState, accountId: string) => s.accounts.find((a) => a.id === accountId)?.address;
-const INTEREST_INDEX = { Allodial: 0, "Customary freehold": 1, "Common-law freehold": 2, Leasehold: 3 } as const;
+/** Officer endpoints answer once the backend's role wallet has sent the call (?wait=true). */
+const officer = (path: string, body: object = {}) => () => api<{ intent: TxIntent }>(path, { body, idempotent: true, query: { wait: true } });
+const citizen = (path: string, body: object) => () => api<{ intent: TxIntent }>(path, { body, idempotent: true });
+const refuse = async (error: string): Promise<ActResult> => { toast.error("Can't send this", { description: error }); return { ok: false, error }; };
 
 export const landchain = {
   // IdentityRegistry
   submitIdentity: (hash: string, c: "citizen" | "non-citizen") =>
-    chainAct("Identity submitted for review", () => ({ contract: "IdentityRegistry", method: "submitProfile", args: [hash, c === "citizen"], label: `${hash.slice(0, 10)}…, ${c}` })),
+    runIntent("Identity submitted for review", citizen("/identity/submit", { card_hash: hash, citizenship: c })),
   verifyIdentity: (who: string, ok: boolean) =>
-    chainAct(ok ? "Identity verified" : "Identity rejected", (s) => {
-      const a = addr(s, who);
-      return a ? { contract: "IdentityRegistry", method: ok ? "verifyProfile" : "rejectProfile", args: [a], label: who } : "Unknown person";
-    }),
+    runIntent(ok ? "Identity verified" : "Identity rejected", officer(`/identities/${encodeURIComponent(who)}/${ok ? "verify" : "reject"}`)),
 
-  // TitleRegistry: registration
-  submitApplication: (i: E.ApplicationInput) =>
-    chainAct("Application submitted", (s) => {
-      // Overlap between different polygons is checked here; the contract enforces id format,
-      // unique id, unique boundary and the Ghana bounding box.
-      const err = E.validateBoundary(s, i.pillars);
-      if (err) return err;
-      const input = {
-        parcelId: i.parcelId, interest: INTEREST_INDEX[i.interest], holder: i.holder, region: i.region, location: i.location,
-        planNumber: i.planNumber.trim(), gpsAddress: i.gpsAddress.trim().toUpperCase(),
-        acresX100: Math.max(1, Math.round(areaAcres(i.pillars) * 100)),
-        lats: i.pillars.map((p) => toMicro(p[0])), lngs: i.pillars.map((p) => toMicro(p[1])),
-        docs: i.docs.map((d) => ({ docType: d.type, hash: d.hash })), // file names stay off chain
-      };
-      return { contract: "TitleRegistry", method: "submitApplication", args: [input], label: `"${i.parcelId}", ${i.pillars.length} pillars` };
-    }),
-  approveApplication: (app: string) =>
-    chainAct("Registered: title NFT minted", () => ({ contract: "TitleRegistry", method: "approveApplication", args: [num(app)], label: app })),
-  rejectApplication: (app: string, reason: string) =>
-    chainAct("Application rejected", () => ({ contract: "TitleRegistry", method: "rejectApplication", args: [num(app), reason], label: `${app}, "${reason}"` })),
+  // TitleRegistry: registration. Documents are uploaded first (vault.uploadDocument) and referenced by id.
+  submitApplication: (i: E.ApplicationInput & { documentIds: string[] }) => {
+    const err = E.validateBoundary(get().state, i.pillars);
+    if (err) return refuse(err);
+    return runIntent("Application submitted", citizen("/applications", {
+      parcel_id: i.parcelId, interest: i.interest, holder: i.holder, region: i.region, location: i.location,
+      plan_number: i.planNumber.trim(), gps_address: i.gpsAddress.trim().toUpperCase(), pillars: i.pillars, documents: i.documentIds,
+    }));
+  },
+  approveApplication: (app: string) => runIntent("Registered: title NFT minted", officer(`/applications/${app}/approve`)),
+  rejectApplication: (app: string, reason: string) => runIntent("Application rejected", officer(`/applications/${app}/reject`, { reason })),
 
-  // FeeLedger: the registrar records an official receipt (amount in GH¢, receipt number hashed)
-  recordPayment: (parcelId: string, kind: FeeKind, amount: number, receiptNo: string) =>
-    chainAct(`${kind} receipt recorded`, (s) => {
-      const p = s.parcels.find((x) => x.id === parcelId);
-      if (!p) return `Parcel ${parcelId} does not exist`;
-      if (!receiptNo.trim()) return "Add the official receipt number";
-      const receiptHash = Web3.utils.keccak256(Web3.utils.utf8ToHex(receiptNo.trim().toUpperCase()));
-      return { contract: "FeeLedger", method: "recordPayment", args: [p.recordId, FEE_INDEX[kind], Math.round(amount * 100), receiptHash], label: `"${parcelId}", ${kind}` };
-    }),
+  // FeeLedger: the registrar records an official receipt (the backend hashes the receipt number)
+  recordPayment: (parcelId: string, kind: FeeKind, amount: number, receiptNo: string) => {
+    if (!receiptNo.trim()) return refuse("Add the official receipt number");
+    return runIntent(`${kind} receipt recorded`, officer(`/parcels/${encodeURIComponent(parcelId)}/payments`, {
+      kind, amount_ghs: amount.toFixed(2), receipt_no: receiptNo.trim(),
+    }));
+  },
 
-  // TitleRegistry: transfer of ownership
-  requestTransfer: (parcelId: string, to: string) =>
-    chainAct("Transfer requested: waiting for the registrar", (s) => {
-      const p = s.parcels.find((x) => x.id === parcelId);
-      const a = addr(s, to);
-      if (!p) return `Parcel ${parcelId} does not exist`;
-      if (!a) return "Pick the new owner";
-      return { contract: "TitleRegistry", method: "requestTransfer", args: [p.recordId, a], label: `"${parcelId}", ${to}` };
-    }),
-  cancelTransfer: (trf: string) =>
-    chainAct("Transfer cancelled", () => ({ contract: "TitleRegistry", method: "cancelTransfer", args: [num(trf)], label: trf })),
-  approveTransfer: (trf: string) =>
-    chainAct("Transfer approved: title moved to the new owner", () => ({ contract: "TitleRegistry", method: "approveTransfer", args: [num(trf)], label: trf })),
-  rejectTransfer: (trf: string, reason: string) =>
-    chainAct("Transfer rejected", () => ({ contract: "TitleRegistry", method: "rejectTransfer", args: [num(trf), reason], label: `${trf}, "${reason}"` })),
+  // TitleRegistry: transfer of ownership (the new owner is given by public ID; the backend resolves the address)
+  requestTransfer: (parcelId: string, to: string) => {
+    if (!/^GH-[0-9a-f]{8}$/i.test(to.trim())) return refuse("Enter the new owner's public ID, e.g. GH-9c2a41d0");
+    return runIntent("Transfer requested: waiting for the registrar", citizen("/transfers", { parcel_id: parcelId, to_public_id: to.trim() }));
+  },
+  cancelTransfer: (trf: string) => runIntent("Transfer cancelled", citizen(`/transfers/${trf}/cancel`, {})),
+  approveTransfer: (trf: string) => runIntent("Transfer approved: title moved to the new owner", officer(`/transfers/${trf}/approve`)),
+  rejectTransfer: (trf: string, reason: string) => runIntent("Transfer rejected", officer(`/transfers/${trf}/reject`, { reason })),
 };
+
+/** For the fee recorder's receipt preview. */
+export const receiptHash = (receiptNo: string) => Web3.utils.keccak256(Web3.utils.utf8ToHex(receiptNo.trim().toUpperCase()));
 
 export async function sha256Hex(data: ArrayBuffer | string) {
   const buf = typeof data === "string" ? new TextEncoder().encode(data) : data;

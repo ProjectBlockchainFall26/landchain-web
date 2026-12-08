@@ -6,6 +6,7 @@ import type { Account, ChainState, Parcel } from "./types";
 
 /** Lands Commission officers and the parcel's own owner (or applicant) see its private details. */
 export function canSeePrivate(me: Account, p: Parcel) {
+  if (p.visibility) return p.visibility === "private"; // the backend decided (spec 11)
   return me.kind === "officer" || me.id === p.owner || p.owners.includes(me.id);
 }
 

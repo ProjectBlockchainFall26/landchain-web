@@ -1,14 +1,15 @@
 // Enquiries from people interested in a parcel. They go to the owner WITHOUT revealing the owner's identity:
 // the enquirer sees only the public ID; the owner reads the message and decides whether to get in touch.
 //
-// Messages hold personal contact details, so they never go on chain. In production they live in the backend;
-// for the class demo they are kept in this browser's localStorage.
-import { useSyncExternalStore } from "react";
+// Messages hold personal contact details, so they never go on chain. They live in the backend (spec 9.11):
+// anyone may send one, and only the current owner can read them.
+import { api } from "./api";
+import { chainSnapshot, reloadChain, useChain } from "./store";
 
 export interface Enquiry {
   id: string;
   parcelId: string;
-  to: string; // owner's public ID at the time
+  to: string; // owner's public ID (the signed-in owner, for their inbox)
   from: string; // enquirer's public ID, or "public"
   name: string;
   contact: string;
@@ -17,23 +18,20 @@ export interface Enquiry {
   status: "new" | "read" | "answered";
 }
 
-const KEY = "landchain-enquiries";
-const listeners = new Set<() => void>();
-let cache: Enquiry[] | null = null;
-const read = (): Enquiry[] => {
-  if (cache) return cache;
-  try { cache = JSON.parse(localStorage.getItem(KEY) ?? "[]"); } catch { cache = []; }
-  return cache!;
-};
-const write = (all: Enquiry[]) => { cache = all; localStorage.setItem(KEY, JSON.stringify(all)); listeners.forEach((l) => l()); };
+export async function sendEnquiry(e: { parcelId: string; name: string; contact: string; message: string }) {
+  const r = await api<{ message: string }>(`/parcels/${encodeURIComponent(e.parcelId)}/enquiries`, {
+    body: { name: e.name, contact: e.contact, message: e.message },
+  });
+  return r.message;
+}
 
-export function sendEnquiry(e: Omit<Enquiry, "id" | "at" | "status">) {
-  write([{ ...e, id: `ENQ-${Date.now().toString(36)}`, at: Date.now(), status: "new" }, ...read()]);
+export async function markEnquiry(id: string, status: Enquiry["status"]) {
+  if (chainSnapshot().enquiries.find((e) => e.id === id)?.status === status) return;
+  await api(`/enquiries/${id}`, { method: "PATCH", body: { status } });
+  await reloadChain();
 }
-export function markEnquiry(id: string, status: Enquiry["status"]) {
-  write(read().map((e) => (e.id === id ? { ...e, status } : e)));
-}
-const EMPTY: Enquiry[] = [];
-export function useEnquiries() {
-  return useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l); }, read, () => EMPTY);
+
+/** The signed-in owner's inbox. */
+export function useEnquiries(): Enquiry[] {
+  return useChain().enquiries;
 }

@@ -11,7 +11,8 @@ import { landchain, sha256Hex, useMe } from "@/lib/landchain/store";
 import { validateBoundary } from "@/lib/landchain/engine";
 import { areaAcres, type LatLng } from "@/lib/landchain/geo";
 import type { Interest } from "@/lib/landchain/types";
-import { putFile } from "@/lib/landchain/vault";
+import { uploadDocument } from "@/lib/landchain/vault";
+import { toast } from "sonner";
 
 export const Route = createFileRoute("/register")({
   head: () => ({
@@ -154,10 +155,17 @@ function Register() {
               })}
             </div>
             <Button disabled={pts.length < 3 || !!boundaryErr || !holder.trim() || !plan.trim() || (!!gps && !GPS_RE.test(gps)) || missingDocs.length > 0} onClick={async () => {
-              const r = await landchain.submitApplication({ parcelId, interest, holder, region, location: `Berekuso, ${region} Region`, planNumber: plan, gpsAddress: gps, pillars: pts, docs: docs.map(({ type, hash }) => ({ type, hash })) });
+              // The files go to the Lands Commission's vault (off chain) first; the backend checks each
+              // fingerprint and puts only the fingerprints in the transaction.
+              let documentIds: string[];
+              try {
+                documentIds = await Promise.all(docs.map(async (d) => (await uploadDocument(d.file, d.type, d.hash)).id));
+              } catch (e) {
+                toast.error("Couldn't upload the documents", { description: e instanceof Error ? e.message : String(e) });
+                return;
+              }
+              const r = await landchain.submitApplication({ parcelId, interest, holder, region, location: `Berekuso, ${region} Region`, planNumber: plan, gpsAddress: gps, pillars: pts, docs: docs.map(({ type, hash }) => ({ type, hash })), documentIds });
               if (!r.ok) return;
-              // The files go to the Lands Commission's vault (off chain), keyed by their fingerprint.
-              for (const d of docs) await putFile({ hash: d.hash, name: d.name, type: d.type, mime: d.file.type, size: d.file.size, data: d.file, parcelId });
               setDone(parcelId);
             }}>Submit application</Button>
             {missingDocs.length > 0 && <p className="text-xs text-muted-foreground">Still needed: {missingDocs.map((d) => d.type).join(", ")}.</p>}
