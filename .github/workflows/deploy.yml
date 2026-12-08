@@ -1,0 +1,105 @@
+# CI/CD for landchain-web on Cloudflare Workers.
+#   pull request  -> typecheck, tests, build, and upload a preview version (not live) with its own URL
+#   push to main  -> the same checks, then deploy the `production` environment (worker landchain-web-production)
+#
+# Repository secrets (Settings -> Secrets and variables -> Actions):
+#   CLOUDFLARE_API_TOKEN   token with "Edit Cloudflare Workers" permission
+#   CLOUDFLARE_ACCOUNT_ID  the account that owns landchain-web-production
+# Optional repository variable:
+#   VITE_API_URL           overrides .env.production's backend URL (e.g. https://api.<domain>)
+name: Deploy
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Typecheck
+        run: npx tsc --noEmit -p .
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build (production mode, Cloudflare Worker output)
+        run: npx vite build --mode production
+        env:
+          VITE_API_URL: ${{ vars.VITE_API_URL }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: worker
+          path: |
+            .output
+            .wrangler/deploy
+          include-hidden-files: true
+          retention-days: 7
+
+  preview:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: build
+    runs-on: ubuntu-latest
+    environment: preview
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: worker
+      - name: Upload a preview version (production traffic is untouched)
+        id: upload
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: versions upload --config .output/server/wrangler.json --env production --message "PR #${{ github.event.pull_request.number }} ${{ github.event.pull_request.head.sha }}"
+      - name: Comment the preview URL
+        uses: actions/github-script@v7
+        env:
+          OUTPUT: ${{ steps.upload.outputs.command-output }}
+        with:
+          script: |
+            const url = (process.env.OUTPUT.match(/https:\/\/\S+\.workers\.dev/) || [])[0];
+            if (!url) return;
+            await github.rest.issues.createComment({
+              owner: context.repo.owner, repo: context.repo.repo, issue_number: context.issue.number,
+              body: `Preview: ${url}\n\nBuilt from ${context.payload.pull_request.head.sha.slice(0, 7)}. Production is unchanged until this is merged.`,
+            });
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://landchain-web-production.linostdarikai.workers.dev
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: worker
+      - name: Deploy the production environment
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: deploy --config .output/server/wrangler.json --env production --message "${{ github.sha }}"
