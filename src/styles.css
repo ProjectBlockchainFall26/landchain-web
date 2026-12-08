@@ -80,6 +80,7 @@
   --color-sat-3: var(--sat-3);
   --font-sans: var(--font-sans);
   --font-mono: var(--font-mono);
+  --font-display: var(--font-display);
   --shadow-float: var(--shadow-float);
 }
 
@@ -141,6 +142,7 @@
   --shadow-float: 0 4px 14px -4px oklch(0.2 0.02 150 / 0.18);
   --font-sans: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --font-display: "Instrument Serif", ui-serif, Georgia, serif;
 }
 
 @layer base {

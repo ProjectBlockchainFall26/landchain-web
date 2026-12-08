@@ -15,7 +15,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { toast } from "sonner";
 
 interface NavItem {
-  to: "/" | "/parcels" | "/register" | "/review" | "/identity" | "/verify" | "/activity" | "/assumptions";
+  to: "/map" | "/parcels" | "/register" | "/review" | "/identity" | "/verify" | "/activity" | "/assumptions";
   label: string;
   icon: typeof MapIcon;
   badge?: boolean;
@@ -29,7 +29,7 @@ interface NavGroup {
 
 const NAV: readonly NavGroup[] = [
   { group: "Land", items: [
-    { to: "/", label: "Land Map", icon: MapIcon },
+    { to: "/map", label: "Land Map", icon: MapIcon },
     { to: "/parcels", label: "My Parcels", icon: LandPlot, kinds: ["citizen"] },
     { to: "/register", label: "Register Land", icon: Plus, kinds: ["citizen"] },
   ] },
@@ -65,7 +65,7 @@ function Sidebar({ collapsed, onToggle, onNavigate }: { collapsed: boolean; onTo
   return (
     <div className="flex h-full flex-col">
       <div className="flex items-center justify-between px-4 py-4">
-        <Logo compact={collapsed} />
+        <Link to="/" aria-label="LandChain home"><Logo compact={collapsed} /></Link>
         {onToggle && (
           <button onClick={onToggle} className="text-muted-foreground hover:text-foreground" aria-label="Collapse sidebar">
             {collapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
@@ -77,7 +77,7 @@ function Sidebar({ collapsed, onToggle, onNavigate }: { collapsed: boolean; onTo
           <div key={g.group}>
             {!collapsed && <div className="px-2 pb-1.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">{g.group}</div>}
             {g.items.map((it) => {
-              const active = it.to === "/" ? path === "/" : path.startsWith(it.to);
+              const active = path.startsWith(it.to);
               return (
                 <Link key={it.to} to={it.to} onClick={onNavigate} title={it.label}
                   className={cn("flex items-center gap-3 rounded-lg px-2.5 py-2 text-sm transition-colors",
@@ -235,7 +235,7 @@ export function Shell({ title, children, full }: { title: string; children: Reac
     if (me.kind === "officer" && (path.startsWith("/parcels") || path.startsWith("/register") || path.startsWith("/identity"))) {
       navigate({ to: "/review", replace: true });
     } else if (me.kind === "citizen" && path.startsWith("/review")) {
-      navigate({ to: "/", replace: true });
+      navigate({ to: "/map", replace: true });
     } else if (me.kind === "public" && (path.startsWith("/review") || path.startsWith("/parcels") || path.startsWith("/register") || path.startsWith("/identity"))) {
       navigate({ to: "/verify", replace: true });
     }

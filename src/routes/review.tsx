@@ -39,7 +39,7 @@ function Review() {
         <div className="mx-auto max-w-md rounded-xl border bg-card p-6 text-center">
           <p className="font-medium">Lands Commission staff only.</p>
           <p className="mt-1 text-sm text-muted-foreground">The review queue is only available to Lands Commission officers.</p>
-          <Button asChild className="mt-4"><Link to={me.kind === "public" ? "/verify" : "/"}>{me.kind === "public" ? "Verify a title" : "Back to Land Map"}</Link></Button>
+          <Button asChild className="mt-4"><Link to={me.kind === "public" ? "/verify" : "/map"}>{me.kind === "public" ? "Verify a title" : "Back to Land Map"}</Link></Button>
         </div>
       </Shell>
     );
