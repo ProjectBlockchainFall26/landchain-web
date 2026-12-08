@@ -15,7 +15,7 @@ export const API_URL: string = String(env["VITE_API_URL"] || (env.DEV ? "http://
 export const SUPABASE_URL: string = String(env["VITE_SUPABASE_URL"] ?? "");
 export const SUPABASE_KEY: string = String(env["VITE_SUPABASE_PUBLISHABLE_KEY"] ?? env["VITE_SUPABASE_ANON_KEY"] ?? "");
 
-export type ContractName = "LandAccessControl" | "IdentityRegistry" | "TitleRegistry" | "FeeLedger";
+export type ContractName = "LandAccessControl" | "IdentityRegistry" | "TitleRegistry";
 
 /** GET /config (spec 9.1). */
 export interface ServerConfig {

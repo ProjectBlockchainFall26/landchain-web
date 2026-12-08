@@ -2,7 +2,8 @@
 // (Node, not jsdom: jsdom's FormData/File aren't understood by Node's fetch, so document uploads would never finish.)
 //
 // End-to-end: drives the real service layer (the same landchain.* calls the screens make) through the LandChain
-// backend, which reads and writes the contracts on a local chain (identity, registration, fees, transfers).
+// backend, which reads and writes the contracts on a local chain (identity, registration, transfers) and keeps the
+// off-chain side (parcel details sealed by a hash on chain, fee receipts).
 //
 //   cd ../landchain-contracts && npm run chain:fresh          (terminal 1)
 //   npm run setup:local
@@ -40,7 +41,8 @@ describe.runIf(run)("LandChain through the backend", () => {
   it("reads the seeded register from the backend's index", async () => {
     await as("Ama Owusu"); // GA-BRK-0002's owner sees its fees
     const s = stateNow();
-    expect(parcel("GA-BRK-0002").planNumber).toMatch(/^SER B/);
+    expect(parcel("GA-BRK-0002").planNumber).toMatch(/^SER B/); // off chain, joined by the record hash
+    expect(parcel("GA-BRK-0002").record).toMatchObject({ stored: true, matches: true });
     expect(parcel("GA-BRK-0002").docs.map((d) => d.type)).toEqual(["Site plan", "Indenture", "Search report"]);
     expect(s.payments.filter((p) => p.parcelId === "GA-BRK-0002").map((p) => p.kind)).toEqual(["Official search", "Stamp duty", "First registration"]);
     expect(s.block).toBeGreaterThan(0);
@@ -88,6 +90,8 @@ describe.runIf(run)("LandChain through the backend", () => {
     expect(parcel(id).status).toBe("pending");
     expect(parcel(id).acres).toBeCloseTo(areaAcres(pillars), 2);
     expect(parcel(id).docs.map((d) => d.hash)).toEqual(files.map((f) => f.hash));
+    expect(parcel(id).planNumber).toBe("SER B9001/26");
+    expect(parcel(id).record?.matches).toBe(true);
     const app = stateNow().applications.find((a) => a.parcelId === id)!;
 
     await as("Lands Commission");

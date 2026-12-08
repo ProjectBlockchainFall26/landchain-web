@@ -1,5 +1,5 @@
 // Official fees an owner pays, used to suggest amounts. The money is paid in cedis outside LandChain;
-// the registrar records each receipt in the FeeLedger contract.
+// the registrar records each receipt with the Lands Commission (off chain since E10).
 //
 // Sources: Lands Commission fee schedule as reported by YEN.com.gh (27 Oct 2026; the schedule's own effective
 // date isn't stated). Stamp duty bands: Stamp Duty Act 2005 (Act 689) as amended by Act 1109, in force 1 Jan 2024.

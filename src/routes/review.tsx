@@ -121,7 +121,7 @@ function ApplicationDialog({ app: initial, onClose }: { app: Application; onClos
             <div><span className="text-muted-foreground">Plan number</span> · <Mono>{p.planNumber}</Mono>{p.gpsAddress && <> · GPS <Mono>{p.gpsAddress}</Mono></>}</div>
             <div><span className="text-muted-foreground">Boundary</span> · {p.pillars.length} corner pillars</div>
             <div className="space-y-1 pt-2">
-              <div className="font-medium">Documents (hashes on chain)</div>
+              <div className="font-medium">Documents (fingerprints, sealed by the record hash on chain)</div>
               {p.docs.length === 0 && <p className="text-muted-foreground">No documents uploaded.</p>}
               {p.docs.map((d) => (
                 <div key={d.hash} className="flex items-center justify-between gap-2 text-xs">

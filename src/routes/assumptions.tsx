@@ -16,8 +16,9 @@ const GUARANTEES = [
   "Once the registrar approves a title, nobody can edit it, not even the Lands Commission. A change is a new transaction that everyone can see.",
   "A title moves only when the owner requests it and the registrar approves it. transferFrom is blocked, even for the owner.",
   "Every action records who signed it, when, and in which block. This history can't be deleted, so it can be used as evidence in court.",
-  "Each document's SHA-256 fingerprint is on chain, so anyone holding a copy can prove whether it is the registered version.",
-  "Only the registrar can approve, only an identity officer can verify a Ghana Card, and the registrar can't approve until the fee receipts are recorded. The contract enforces all of this, not just the app.",
+  "The chain keeps only what proves a title: the parcel ID, its boundary coordinates, the owner and every past owner, and the status. Everything else is kept by the Lands Commission, sealed by one hash on chain, so a changed record no longer matches.",
+  "Each document's SHA-256 fingerprint is in that sealed record, so anyone holding a copy can prove whether it is the registered version.",
+  "Only the registrar can approve and only an identity officer can verify a Ghana Card: the contract enforces this, not just the app. The registrar can't approve until the fee receipts are recorded: the Lands Commission's system enforces that.",
 ];
 
 const ASSUMPTIONS: [string, string][] = [
@@ -27,7 +28,7 @@ const ASSUMPTIONS: [string, string][] = [
   ["The identity officer stands in for the National Identification Authority", "Verifying a Ghana Card here represents a check against the NIA. One Ghana Card is linked to one wallet."],
   ["Your wallet is your identity", "Whoever holds the wallet's private key acts as the owner. If an owner loses their key, recovering the title through the registrar is future work."],
   ["No personal data or documents on chain", "The blockchain is public: anyone running a node can read everything in a contract. So only pseudonymous IDs (GH-…) and fingerprints go on chain. Names, files, Ghana Card numbers and enquiry messages stay off chain with the Lands Commission."],
-  ["Fees are paid in cedis outside LandChain", "The owner pays the Lands Commission and the GRA as usual. The registrar records each official receipt in the FeeLedger contract; suggested amounts come from published schedules and may be out of date."],
+  ["Fees are paid in cedis outside LandChain", "The owner pays the Lands Commission and the GRA as usual. The registrar records each official receipt with the Lands Commission (off chain, no gas); suggested amounts come from published schedules and may be out of date."],
   ["Whole parcels only", "First registration and transfer of whole parcels. No subdivision, leases, mortgages, ground rent or inheritance yet."],
   ["Boundary accuracy depends on the surveyor", "The app checks that a boundary doesn't overlap a neighbour; the contract checks it is inside Ghana and not already registered. Whether the pillars are really where the plan says is the surveyor's responsibility."],
   ["Courts decide disputes outside the system", "LandChain provides the evidence (who owned it, when, who approved). A court order would be carried out by the registrar; a court role on chain is future work."],
