@@ -1,3 +1,6 @@
+// @vitest-environment node
+// (Node, not jsdom: jsdom's FormData/File aren't understood by Node's fetch, so document uploads would never finish.)
+//
 // End-to-end: drives the real service layer (the same landchain.* calls the screens make) through the LandChain
 // backend, which reads and writes the contracts on a local chain (identity, registration, fees, transfers).
 //
