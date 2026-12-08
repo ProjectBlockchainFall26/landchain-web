@@ -7,7 +7,7 @@ import { isFeePaid } from "@/lib/landchain/engine";
 import { cedi, estimateFee, FEE_INFO } from "@/lib/landchain/fees";
 import type { FeeKind, Parcel } from "@/lib/landchain/types";
 
-/** The registrar's checklist: record each official receipt in the FeeLedger contract. */
+/** The registrar's checklist: record each official receipt with the Lands Commission (off chain, no gas). */
 export function FeeRecorder({ parcel, kinds, transferId }: { parcel: Parcel; kinds: FeeKind[]; transferId?: string | undefined }) {
   const { s, me } = useMe();
   const registrar = me.roles.includes("Registrar");

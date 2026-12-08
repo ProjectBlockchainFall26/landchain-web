@@ -89,6 +89,8 @@ export interface ApiParcel {
   application?: { id: string; decision: string; applicant: PersonRef; created_at: string; decided_by: PersonRef | null; decided_at: string | null; reason: string | null } | null;
   open_transfer?: ApiTransfer | null;
   visibility?: "public" | "private";
+  /** E10: the hash TitleRegistry keeps of the off-chain record, and whether the stored record still matches it. */
+  record?: { hash: string | null; stored: boolean; matches: boolean };
 }
 
 export interface ApiApplication {
