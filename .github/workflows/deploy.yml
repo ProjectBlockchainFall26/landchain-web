@@ -70,6 +70,7 @@ jobs:
         id: upload
         uses: cloudflare/wrangler-action@v3
         with:
+          wranglerVersion: "4"   # the job has no package.json, so pin it: the action's default is too old for deploy --message
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: versions upload --config .output/server/wrangler.json --env production --message "PR #${{ github.event.pull_request.number }} ${{ github.event.pull_request.head.sha }}"
@@ -100,6 +101,7 @@ jobs:
       - name: Deploy the production environment
         uses: cloudflare/wrangler-action@v3
         with:
+          wranglerVersion: "4"   # the job has no package.json, so pin it: the action's default is too old for deploy --message
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: deploy --config .output/server/wrangler.json --env production --message "${{ github.sha }}"
